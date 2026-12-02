@@ -62,18 +62,19 @@ function rotated(image, angle) {
 }
 
 async function recognizeCoins(photos, onProgress) {
+  const asset = (path) => new URL(path, document.baseURI).href;
   let worker, timer, expired = false;
   const scan = async () => {
     worker = await Tesseract.createWorker("eng", 1, {
-      workerPath: "/ocr/worker.min.js",
+      workerPath: asset("./ocr/worker.min.js"),
       workerBlobURL: false,
-      corePath: "/ocr/tesseract-core-lstm.wasm.js",
-      langPath: "/ocr",
+      corePath: asset("./ocr/tesseract-core-lstm.wasm.js"),
+      langPath: asset("./ocr"),
       errorHandler: () => {},
     });
     if (expired) return worker.terminate();
     await worker.setParameters({ tessedit_pageseg_mode: Tesseract.PSM.SPARSE_TEXT });
-    const references = await fetch("/euro-references.json")
+    const references = await fetch(asset("./euro-references.json"))
       .then((response) => response.ok ? response.json() : [])
       .catch(() => []);
     const sides = [], visualValues = new Set();

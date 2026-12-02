@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html lang="it"><head><meta charset="utf-8"><title>Monete Renda</title>
-<meta name="theme-color" content="#14120e"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Monete Renda"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><link rel="manifest" href="/manifest.webmanifest"><link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<meta name="theme-color" content="#14120e"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Monete Renda"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><link rel="manifest" href="./manifest.webmanifest"><link rel="apple-touch-icon" href="./apple-touch-icon.png">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <style>
 :root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);--bg:#f6f4ef;--card:#fff;--tx:#1d1b16;--mu:#6d675b;--ac:#9a6b12;--acx:#fff;--bd:#e0dbcf;--ok:#2f7d4f;--er:#b3321f}
@@ -39,9 +39,9 @@ nav button{font:inherit;font-weight:600;background:none;border:0;color:var(--mu)
 </style></head><body>
 <main id="app"></main>
 <nav><button id="t1" class="on">Analizza</button><button id="t2">Collezione</button></nav>
-<script defer src="/ocr/tesseract.min.js"></script>
-<script defer src="/coin-visual.js"></script>
-<script defer src="/recognition.js"></script>
+<script defer src="./ocr/tesseract.min.js"></script>
+<script defer src="./coin-visual.js"></script>
+<script defer src="./recognition.js"></script>
 <script>
 "use strict";
 const $=(s)=>document.querySelector(s);
@@ -92,6 +92,9 @@ async function analizza(){
   manual=false;
   render();
   try{
+    if(typeof recognizeCoins!=="function"||typeof Tesseract==="undefined"||typeof coinDescriptor!=="function"){
+      throw new Error("Componenti dell’analisi non caricati. Riapri l’app con una connessione attiva");
+    }
     result=await recognizeCoins([cur.front,cur.back],(progress)=>{msg=progress;render();});
     if(result.candidati.length)scegli(result.candidati[0]);
     msg="";
@@ -255,5 +258,5 @@ async function render(){
 }
 $("#t1").onclick=()=>{tab=1;render();};$("#t2").onclick=()=>{tab=2;render();};
 render();
-if("serviceWorker"in navigator)navigator.serviceWorker.register("/sw.js").catch(()=>{});
+if("serviceWorker"in navigator)navigator.serviceWorker.register("./sw.js",{updateViaCache:"none"}).catch(()=>{});
 </script></body></html>
