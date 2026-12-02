@@ -1,0 +1,1 @@
+Motore riconoscimento monete
