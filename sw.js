@@ -1,6 +1,6 @@
 const SCOPE = self.registration.scope;
 const CACHE_PREFIX = "monete-renda:" + SCOPE + ":";
-const CACHE = CACHE_PREFIX + "v6";
+const CACHE = CACHE_PREFIX + "v8";
 const HOME = new URL("./", SCOPE).href;
 const APP = new Set([
   "./", "./manifest.webmanifest", "./icon-192.png", "./icon-512.png", "./apple-touch-icon.png",

@@ -12,6 +12,12 @@ const countries = [
   [/\bSAN MARINO\b/, "San Marino"],
   [/\bVATICANO\b/, "Città del Vaticano"],
   [/\bMONACO\b/, "Monaco"],
+  [/\bUNITED STATES OF AMERICA\b/, "Stati Uniti"],
+  [/\bCANADA\b/, "Canada"],
+  [/\bAUSTRALIA\b/, "Australia"],
+  [/\bSCHWEIZ\b|\bCONF[ŒO]DERATIO HELVETICA\b|\bHELVETIA\b/, "Svizzera"],
+  [/\bMEXICO\b|\bMEXICANOS\b/, "Messico"],
+  [/\bBRASIL\b/, "Brasile"],
 ];
 
 function interpret(sideReads, year = new Date().getFullYear()) {
@@ -34,6 +40,18 @@ function interpret(sideReads, year = new Date().getFullYear()) {
       for (const match of phrase.matchAll(/\b([1-9]\d{0,3})\s*(LIRE|LIRA)\b/g)) {
         values.valore.add(match[1] + (+match[1] === 1 ? " lira" : " lire"));
       }
+      for (const match of phrase.matchAll(/\bL\.?\s*([1-9]\d{0,3})\b/g)) {
+        if (+match[1] < 1500 && (/\bITALIANA\b/.test(phrase) || values.paese.has("Italia"))) {
+          values.valore.add(match[1] + (+match[1] === 1 ? " lira" : " lire"));
+        }
+      }
+      for (const match of phrase.matchAll(/\b(ONE|TWO|FIVE|TEN|TWENTY|FIFTY|[1-9]\d{0,3})\s+(DOLLARS?|PENCE|PENNY|PESOS?|REAIS|REAL|FRANCS?|PFENNIG|CENTS)\b/g)) {
+        values.valore.add(match[0].toLowerCase());
+      }
+      if (/\bQUARTER DOLLAR\b/.test(phrase)) {
+        values.paese.add("Stati Uniti");
+        values.valore.add("¼ dollaro USA");
+      }
       for (const match of phrase.matchAll(/\b([12])\s*€/g)) values.valore.add(match[1] + " euro");
     }
   }
@@ -49,16 +67,76 @@ function interpret(sideReads, year = new Date().getFullYear()) {
   };
 }
 
-function rotated(image, angle) {
-  const canvas = document.createElement("canvas");
-  const sideways = angle === 90 || angle === 270;
-  canvas.width = sideways ? image.height : image.width;
-  canvas.height = sideways ? image.width : image.height;
-  const ctx = canvas.getContext("2d");
-  ctx.translate(canvas.width / 2, canvas.height / 2);
-  ctx.rotate(angle * Math.PI / 180);
-  ctx.drawImage(image, -image.width / 2, -image.height / 2);
-  return canvas;
+function combineRecognition(sides, matches) {
+  const result = interpret(sides);
+  const found = result.candidati[0] || { paese: "", anno: "", valore: "" };
+  const catalogValues = new Set(matches.map(match => match.value));
+  const catalogCountries = new Set(matches.map(match => match.country).filter(Boolean));
+  if (catalogValues.size === 1) {
+    const [value] = catalogValues;
+    if (!found.valore || found.valore === value) {
+      found.valore = value;
+      if (catalogCountries.size === 1) {
+        const [country] = catalogCountries;
+        if (!found.paese || found.paese === country) found.paese = country;
+        else found.paese = "";
+      }
+      if (found.anno && +found.anno < 1999 && /euro|centesim/.test(value)) found.anno = "";
+    } else {
+      found.valore = "";
+    }
+  } else if (catalogValues.size > 1) {
+    found.valore = "";
+  }
+  const missing = [!found.paese && "paese", !found.anno && "anno", !found.valore && "valore nominale"].filter(Boolean);
+  return {
+    candidati: missing.length === 3 ? [] : [{
+      ...found, motivo: matches.length ?
+        "Confronto fotografico e lettura delle iscrizioni. Controlla i dati sulla moneta." :
+        "Dati letti dalle iscrizioni. Controllali sulla moneta.",
+    }],
+    dettaglio: missing.length ? missing.join(", ") + ". Inquadra da vicino le iscrizioni con luce uniforme." : "",
+  };
+}
+
+async function readDate(worker, image, box, match) {
+  const view = coinCanvas(image, box, 860, match.angle);
+  const [x,y,width,height] = match.dateArea.map(value => Math.round(value * view.width));
+  const crop = document.createElement("canvas");
+  crop.width = width * 2 + 40;
+  crop.height = height * 2 + 40;
+  const ctx = crop.getContext("2d", { willReadFrequently: true });
+  const dates = new Set();
+  await worker.setParameters({ tessedit_pageseg_mode: Tesseract.PSM.SINGLE_LINE, tessedit_char_whitelist: "0123456789" });
+  try {
+    for (const invert of [false,true]) {
+      ctx.fillStyle = "#fff";
+      ctx.fillRect(0,0,crop.width,crop.height);
+      ctx.drawImage(view,x,y,width,height,20,20,width*2,height*2);
+      const pixels = ctx.getImageData(20,20,width*2,height*2);
+      const data = pixels.data;
+      let min=255,max=0;
+      for(let i=0;i<data.length;i+=4) {
+        const gray=Math.round(data[i]*.299+data[i+1]*.587+data[i+2]*.114);
+        data[i]=gray;
+        min=Math.min(min,gray);max=Math.max(max,gray);
+      }
+      for(let i=0;i<data.length;i+=4){
+        const gray=Math.round((data[i]-min)*255/Math.max(32,max-min));
+        data[i]=data[i+1]=data[i+2]=invert?255-gray:gray;
+      }
+      ctx.putImageData(pixels,20,20);
+      const {data:ocr}=await worker.recognize(crop);
+      const year=ocr.text.trim();
+      const euro=match.value==="1 euro";
+      if(ocr.confidence>=60&&/^\d{4}$/.test(year)&&+year>=(euro?1999:1900)&&+year<=new Date().getFullYear()){
+        dates.add(year);
+      }
+    }
+  } finally {
+    await worker.setParameters({ tessedit_pageseg_mode: Tesseract.PSM.SPARSE_TEXT, tessedit_char_whitelist: "" });
+  }
+  return dates.size===1?[...dates][0]:"";
 }
 
 async function recognizeCoins(photos, onProgress) {
@@ -77,37 +155,61 @@ async function recognizeCoins(photos, onProgress) {
     const references = await fetch(asset("./euro-references.json"))
       .then((response) => response.ok ? response.json() : [])
       .catch(() => []);
-    const sides = [], visualValues = new Set();
+    const sides = [], rankedSides = [], images = [];
     for (const [index, src] of photos.entries()) {
-      onProgress(index === 0 ? "Lettura del fronte…" : "Lettura del retro…");
+      onProgress(index === 0 ? "Rilevamento della moneta sul fronte…" : "Rilevamento della moneta sul retro…");
       const image = new Image();
       image.src = src;
       await image.decode();
-      const visualValue = visualDenomination(coinDescriptor(image), references);
-      if (visualValue) visualValues.add(visualValue);
+      const detected = locateCoin(image);
+      const full = { x: 0, y: 0, width: image.width, height: image.height };
+      const almostSquare = Math.abs(image.width / image.height - 1) < .15;
+      const boxes = detected ? [detected] : [];
+      const fillsFrame = detected && Math.min(detected.width,detected.height) >= Math.min(image.width,image.height)*.79;
+      if (almostSquare && (!detected || fillsFrame || Math.min(detected.width,detected.height) < image.width*.48)) {
+        boxes.push(full, {x:full.width*.03,y:full.height*.03,width:full.width*.94,height:full.height*.94});
+      }
+      const ranks = new Map();
+      for (const box of boxes) {
+        for (const match of rankCoins(coinDescriptor(image,box),references)) {
+          const key = match.value + "|" + (match.country || "");
+          if (match.score > (ranks.get(key)?.score || 0)) ranks.set(key,{...match,box});
+        }
+      }
+      images.push({ image, box: detected || full });
+      rankedSides.push([...ranks.values()].sort((a,b)=>b.score-a.score));
+    }
+    const matches = rankedSides.map(ranks => reliableMatch(ranks));
+    // A confirmed common side constrains denomination, which helps separate similar national faces.
+    for (let i = 0; i < matches.length; i++) {
+      const other = matches[1 - i];
+      if (!matches[i] && other && !other.country) {
+        matches[i] = reliableMatch(rankedSides[i].filter(match => match.country && match.value === other.value), .47);
+      }
+    }
+    for (const [index, photo] of images.entries()) {
+      onProgress(index === 0 ? "Lettura del fronte…" : "Lettura del retro…");
       const reads = [];
-      for (const angle of [0, 90, 270, 180]) {
+      const match = matches[index];
+      const {image}=photo, box=match?.box||photo.box;
+      const date = match?.dateArea ? await readDate(worker,image,box,match) : "";
+      if(date)reads.push(date);
+      const preferred = matches[index]?.angle || 0;
+      const variants = [() => coinCanvas(image, box, 860, preferred, true), () => image];
+      for (const angle of [0, Math.PI/2, Math.PI, -Math.PI/2]) {
+        if (angle || preferred) variants.push(() => coinCanvas(image, box, 700, angle, true));
+      }
+      for (const view of variants) {
         if (expired) return;
-        const { data } = await worker.recognize(angle ? rotated(image, angle) : image);
-        if (data.confidence >= 45) reads.push(data.text);
+        const { data } = await worker.recognize(view());
+        if (data.confidence >= 43) reads.push(data.text);
         const first = interpret([reads]).candidati[0];
-        if (first?.anno && (first.paese || first.valore) || first?.paese && first.valore) break;
+        if ((first?.anno && (matches[index] || first.paese || first.valore)) ||
+            (first?.paese && first.valore)) break;
       }
       sides.push(reads);
     }
-    const result = interpret(sides);
-    if (visualValues.size === 1) {
-      const value = [...visualValues][0];
-      const candidate = result.candidati[0];
-      if (!candidate?.valore || candidate.valore === value) {
-        const match = { paese: "", anno: "", ...candidate, valore: value,
-          motivo: "Taglio compatibile con il lato comune dell’euro. Controlla i dati sulla moneta." };
-        result.candidati = [match];
-        const missing = [!match.paese && "paese", !match.anno && "anno"].filter(Boolean);
-        result.dettaglio = missing.length ? missing.join(", ") + ". Inquadra da vicino le iscrizioni." : "";
-      }
-    }
-    return result;
+    return combineRecognition(sides, matches.filter(Boolean));
   };
   try {
     return await Promise.race([scan(), new Promise((_, reject) => {
@@ -122,4 +224,4 @@ async function recognizeCoins(photos, onProgress) {
   }
 }
 
-if (typeof module !== "undefined") module.exports = { interpret };
+if (typeof module !== "undefined") module.exports = { interpret, combineRecognition };

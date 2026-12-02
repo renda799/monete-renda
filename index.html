@@ -115,7 +115,35 @@ function scegli(candidate){
 
 /* ---------- valutazione: solo vendite concluse inserite con prova ---------- */
 const norm=(s)=>String(s||"").trim().toLowerCase();
-function matching(c){return c.comps.filter(x=>norm(x.anno)===norm(c.anno)&&norm(x.variante)===norm(c.variante)&&norm(x.cons)===norm(c.cons)&&c.anno&&c.cons);}
+const comparisonKeys=["paese","anno","valore","variante","cons"];
+function saleLink(value){
+  try{
+    const url=new URL(value);
+    if(url.protocol!=="https:"||url.username||url.password||url.pathname==="/")return null;
+    url.hash="";
+    for(const key of [...url.searchParams.keys()]){
+      if(/^utm_|^(?:gclid|fbclid|mkcid|mkrid|campid|customid|toolid)$/i.test(key))url.searchParams.delete(key);
+    }
+    url.searchParams.sort();
+    const item=/^\/itm\/(?:[^/]+\/)?(\d+)\/?$/.exec(url.pathname);
+    if(item&&/(^|\.)ebay\.(?:it|com|de|fr|es|co\.uk)$/.test(url.hostname)){
+      return new URL("https://www.ebay.it/itm/"+item[1]);
+    }
+    return url;
+  }catch(_){return null;}
+}
+function matching(c){
+  if(comparisonKeys.some(key=>!norm(c[key])))return [];
+  const unique=new Map();
+  for(const sale of c.comps){
+    const url=saleLink(sale.link);
+    if(url&&sale.confermata===true&&Number.isFinite(sale.prezzo)&&sale.prezzo>0&&
+        comparisonKeys.every(key=>norm(sale[key])===norm(c[key]))){
+      unique.set(url.href,sale);
+    }
+  }
+  return [...unique.values()];
+}
 function fascia(c){const m=matching(c).map(x=>x.prezzo).sort((a,b)=>a-b);if(m.length<3)return null;const mid=Math.floor(m.length/2);return[m[0],m[m.length-1],m.length%2?m[mid]:(m[mid-1]+m[mid])/2];}
 const eur=(n)=>n.toLocaleString("it-IT",{style:"currency",currency:"EUR"});
 
@@ -125,19 +153,40 @@ let valBox=null;
 function refreshVal(){if(!valBox)return;valBox.replaceChildren(...valContent());}
 function valContent(){
   const f=fascia(cur),m=matching(cur),out=[];
-  if(f){out.push(h("div",{class:"mu"},"Fascia da "+m.length+" vendite concluse comparabili"),h("div",{class:"est"},eur(f[0])+" – "+eur(f[1])),h("div",{class:"mu"},"Mediana "+eur(f[2])));}
-  else if(cur.stima&&Number.isFinite(cur.stima.minimo)&&Number.isFinite(cur.stima.massimo)&&cur.stima.minimo>=0&&cur.stima.massimo>=cur.stima.minimo){const a=cur.stima;out.push(h("div",{class:"mu"},"Stima indicativa AI · non verificata"),h("div",{class:"est"},eur(a.minimo)+" – "+eur(a.massimo)),h("div",null,"Centro della fascia: "+eur((a.minimo+a.massimo)/2)),h("div",null,"Rarità: "+(cur.rarita||"Non determinata")),h("p",{class:"mu"},a.nota));}
-  else out.push(h("div",{class:"est"},"Stima non disponibile"),h("div",{class:"mu"},"Servono almeno 3 vendite concluse con stessi anno, variante e conservazione."+(cur.anno&&cur.cons?"":" Compila anno e conservazione.")));
+  if(f){out.push(h("div",{class:"mu"},"Fascia da "+m.length+" vendite confermate da te"),h("div",{class:"est"},eur(f[0])+" – "+eur(f[1])),h("div",{class:"mu"},"Mediana "+eur(f[2])));}
+  else out.push(h("div",{class:"est"},"Stima non disponibile"),h("div",{class:"mu"},"Servono 3 vendite distinte con prova e stessa moneta, variante, anno e conservazione."));
   if(cur.paese){const q=encodeURIComponent([cur.paese,cur.anno,cur.valore,cur.variante].join(" "));out.push(h("p",null,h("a",{href:"https://www.ebay.it/sch/i.html?LH_Sold=1&LH_Complete=1&_nkw="+q,target:"_blank",rel:"noopener noreferrer"},"Confronta vendite concluse su eBay")));}
-  for(const x of m){const l=/^https:\/\//.test(x.link)?h("a",{href:x.link,target:"_blank",rel:"noopener noreferrer"},"link"):h("span",{class:"mu"},"senza link");
-    out.push(h("div",{class:"sale"},h("span",null,eur(x.prezzo)+" · "+x.data),l));}
+  for(const x of cur.comps){const l=/^https:\/\//.test(x.link)?h("a",{href:x.link,target:"_blank",rel:"noopener noreferrer"},"link"):h("span",{class:"mu"},"senza link");
+    out.push(h("div",{class:"sale"},h("span",null,eur(x.prezzo)+" · "+x.data+(m.includes(x)?"":" · esclusa dalla stima")),l));}
   return out;
 }
 function compForm(){
-  const p=h("input",{type:"number",step:"0.01",inputmode:"decimal",placeholder:"Prezzo €"}),d=h("input",{type:"date"}),l=h("input",{type:"url",placeholder:"https://… link della vendita"});
-  const b=h("button",{class:"s",on:{click(){const pr=parseFloat(p.value);if(!(pr>0)||!d.value||!/^https:\/\//.test(l.value)){alert("Servono prezzo, data e link https della vendita.");return;}
-    cur.comps.push({prezzo:pr,data:d.value,link:l.value,anno:cur.anno,variante:cur.variante,cons:cur.cons});p.value=l.value="";d.value="";refreshVal();}}},"Aggiungi vendita conclusa");
-  return h("details",{class:"card"},h("summary",null,"Aggiungi vendita conclusa a mano"),h("div",{class:"g2"},h("div",null,h("label",null,"Prezzo"),p),h("div",null,h("label",null,"Data"),d)),h("label",null,"Link"),l,h("div",{class:"mu"},"Viene associata ad anno, variante e conservazione indicati sopra."),b);
+  const p=h("input",{type:"number",step:"0.01",inputmode:"decimal",placeholder:"Prezzo €"});
+  const d=h("input",{type:"date",max:new Date().toISOString().slice(0,10)});
+  const l=h("input",{type:"url",placeholder:"https://… pagina della vendita"});
+  const check=h("input",{type:"checkbox",style:"width:auto;margin-right:8px"});
+  const b=h("button",{class:"s",on:{click(){
+    const price=p.valueAsNumber,url=saleLink(l.value);
+    if(comparisonKeys.some(key=>!norm(cur[key]))){
+      alert("Compila paese, anno, valore nominale, variante e conservazione.");
+      return;
+    }
+    if(!Number.isFinite(price)||price<=0||!d.value||!d.validity.valid||!url||!check.checked){
+      alert("Inserisci il prezzo in euro, la data, il link della vendita e conferma di averli verificati.");
+      return;
+    }
+    if(matching(cur).some(sale=>saleLink(sale.link).href===url.href)){
+      alert("Questa vendita è già registrata.");
+      return;
+    }
+    const identity=Object.fromEntries(comparisonKeys.map(key=>[key,cur[key]]));
+    cur.comps.push({...identity,prezzo:price,data:d.value,link:url.href,confermata:true});
+    p.value=l.value=d.value="";check.checked=false;refreshVal();
+  }}},"Aggiungi vendita conclusa");
+  return h("details",{class:"card"},h("summary",null,"Aggiungi vendita conclusa a mano"),
+    h("div",{class:"g2"},h("div",null,h("label",null,"Prezzo finale €"),p),h("div",null,h("label",null,"Data"),d)),
+    h("label",null,"Link alla vendita"),l,
+    h("label",null,check,"Ho verificato che la vendita è conclusa, il prezzo finale è in euro e la moneta è comparabile."),b);
 }
 function photoBtn(side,key){
   const inp=h("input",{type:"file",accept:"image/*",class:"hid"});
@@ -188,7 +237,7 @@ function viewAnalizza(){
       field("Conservazione","cons","es. BB, SPL, FDC"),h("label",null,"Note"));
     const n=h("textarea",{rows:"2"});n.value=cur.note;n.addEventListener("input",()=>cur.note=n.value);v.push(n);
     v.push(h("h2",null,"Valore in euro"));valBox=h("div",{class:"card"},...valContent());v.push(valBox,compForm());
-    v.push(h("p",{class:"mu"},"Aggiungi vendite concluse comparabili per documentare il valore."));
+    v.push(h("p",{class:"mu"},"Aggiungi vendite confermate da te per documentare il valore."));
     v.push(h("button",{class:"p",disabled:saving?"":null,on:{click:salva}},"Salva nella collezione"));
   }
   return v;
